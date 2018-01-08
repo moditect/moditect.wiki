@@ -59,9 +59,9 @@ This creates a modular runtime image (via) jlink,
 * compressing the contents and removing debug symbols and
 * using _target/jlink-image_ as the output folder.
 
-Two configuration parameters are of specific interest:
+Two configuration parameters are of specific interest, `baseJdk` and `excludedResources`.
 
-* `baseJdk` is used to identify a JDK from which the jmod files (JVM modules) should be taken. This is required if the modular runtime image should target another platform than the one the build is running on. E.g. we may run this build on OS X, but the resulting Docker image  might be Linux-based (we'll use CentOS 7 in the following). The given identifier is used to select exactly one entry from Maven's _toolchains.xml_ file which must look like so:
+`baseJdk` is used to identify a JDK from which the jmod files (JVM modules) should be taken. This is required if the modular runtime image should target another platform than the one the build is running on. E.g. we may run this build on OS X, but the resulting Docker image  might be Linux-based (we'll use CentOS 7 in the following). The given identifier is used to select exactly one entry from Maven's _toolchains.xml_ file which must look like so:
 
  ```xml
 ...
@@ -79,6 +79,144 @@ Two configuration parameters are of specific interest:
 ...
 ```
 
-&nbsp;&nbsp;&nbsp;This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
+This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
 
-* `excludedResources` is used to enable jlink's `ExcludePlugin` which let's you skip specific contents from the resulting modular runtime image. As we'd like to add the actual application in a separate Docker image we can omit it from the jlink image using the `glob:/com.example/**` pattern, i.e. all files from the `com.example` module should be skipped.
+`excludedResources` is used to enable jlink's `ExcludePlugin` which let's you skip specific contents from the resulting modular runtime image. As we'd like to add the actual application in a separate Docker image we can omit it from the jlink image using the `glob:/com.example/**` pattern, i.e. all files from the `com.example` module should be skipped.
+
+The next step is to create the (base) Docker image containing this jlink image, e.g. using the Docker Maven plug-in:
+
+```xml
+<plugin>
+    <groupId>io.fabric8</groupId>
+    <artifactId>docker-maven-plugin</artifactId>
+    <executions>
+        <execution>
+            <id>build-dependency-image</id>
+            <phase>package</phase>
+            <goals>
+                <goal>build</goal>
+            </goals>
+            <configuration>
+                <images>
+                    <image>
+                        <alias>vertx-helloworld-base</alias>
+                        <name>moditect/vertx-helloworld-base</name>
+                        <build>
+                            <dockerFileDir>${project.basedir}/src/main/docker-base</dockerFileDir>
+                            <assembly>
+                                <descriptor>assembly-base.xml</descriptor>
+                            </assembly>
+                        </build>
+                    </image>
+                </images>
+            </configuration>
+        </execution>
+    </executions>
+</plugin>
+```
+
+The assembly descriptor used by the plug-in describes the contents of the image:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="..." xmlns:xsi="..." xsi:schemaLocation="...">
+    <id>vertx-helloworld-base</id>
+    <fileSets>
+        <fileSet><directory>target/jlink-image</directory></fileSet>
+    </fileSets>
+</assembly>
+```
+
+Also the Docker file is straight forward:
+
+```
+FROM centos:7
+
+COPY maven/target/jlink-image /opt/vertx-helloworld/
+ADD entrypoint.sh /entrypoint.sh
+
+EXPOSE 8080
+
+ENTRYPOINT ["/entrypoint.sh"]
+```
+
+We copy the modular runtime image, expose the port 8080 and add a script _entrypoint.sh_.
+
+## Building the application image
+
+With everything in place for creating the dependency image, it's time to define another Maven profile which builds the Docker image with the actual application:
+
+```xml
+<profile>
+    <id>docker</id>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>io.fabric8</groupId>
+                <artifactId>docker-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>build-application-image</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>build</goal>
+                        </goals>
+                        <configuration>
+                            <images>
+                                <image>
+                                    <alias>vertx-helloworld</alias>
+                                    <name>moditect/vertx-helloworld</name>
+                                    <build>
+                                        <dockerFileDir>${project.basedir}/src/main/docker</dockerFileDir>
+                                        <assembly>
+                                            <descriptor>assembly.xml</descriptor>
+                                        </assembly>
+                                    </build>
+                                </image>
+                            </images>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</profile>
+```
+
+Here we only need the Docker Maven plug-in for creating a Docker image which is derived from the base one. The assembly descriptor defines our application module and a simple launcher script (which is referenced from the container's entry point) as the contents of that image:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="..." xmlns:xsi="..." xsi:schemaLocation="...">
+    <id>vertx-helloworld</id>
+    <files>
+        <file>
+            <source>target/modules/moditect-integrationtest-vertx-1.0.0-SNAPSHOT.jar</source>
+        </file>
+        <file>
+            <source>src/main/docker/helloWorld.sh</source>
+        </file>
+    </files>
+</assembly>
+
+The Docker file declares the dependency image as its base and adds the application module and the launcher script:
+
+```
+FROM moditect/vertx-helloworld-base
+
+COPY maven/moditect-integrationtest-vertx-1.0.0-SNAPSHOT.jar /opt/modules/
+COPY maven/helloWorld.sh /opt/vertx-helloworld/bin
+```
+
+Finally, let's take a look at this launcher script:
+
+```bash
+#!/bin/sh
+DIR=`dirname $0`
+$DIR/java -XX:+UnlockExperimentalVMOptions \
+    -XX:+UseCGroupMemoryLimitForHeap \
+    --module-path=/opt/modules \
+    -m com.example $@
+```
+
+This runs the _java_ binary from the modular runtime image, specifies the module path so the application module (which isn't part of the modular runtime image) can be found and defines the module to run (`com.example`). The `UseCGroupMemoryLimitForHeap` is provided to make sure any memory limit given for the Docker container (and not the entire memory of the Docker host) [is used to determine the maximum heap size](https://blogs.oracle.com/java-platform-group/java-se-support-for-docker-cpu-and-memory-limits).
