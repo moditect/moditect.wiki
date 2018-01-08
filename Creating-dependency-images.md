@@ -10,7 +10,7 @@ As the dependencies of your application are going to change much less frequently
 
 ## Example: A dependency image for Vert.x
 
-As an example for creating a dependency image for [Vert.x](http://vertx.io/) and how the ModiTect Maven plug-in can help you with that. You can find the complete example in the [integration tests](https://github.com/moditect/moditect/blob/master/integrationtest/vert.x/).
+As an example for creating a dependency image for [Vert.x](http://vertx.io/) and how the ModiTect Maven plug-in can help you with that. The resulting image contains Vert.x, its dependencies (Netty, Jackson) and the needed JVM modules and is used to run a simple Hello World HTTP service. You can find the complete example in the [integration tests](https://github.com/moditect/moditect/blob/master/integrationtest/vert.x/).
 
 Let's begin by defining a Maven profile for creating the base image:
 
@@ -198,6 +198,7 @@ Here we only need the Docker Maven plug-in for creating a Docker image which is 
         </file>
     </files>
 </assembly>
+```
 
 The Docker file declares the dependency image as its base and adds the application module and the launcher script:
 
@@ -220,3 +221,61 @@ $DIR/java -XX:+UnlockExperimentalVMOptions \
 ```
 
 This runs the _java_ binary from the modular runtime image, specifies the module path so the application module (which isn't part of the modular runtime image) can be found and defines the module to run (`com.example`). The `UseCGroupMemoryLimitForHeap` is provided to make sure any memory limit given for the Docker container (and not the entire memory of the Docker host) [is used to determine the maximum heap size](https://blogs.oracle.com/java-platform-group/java-se-support-for-docker-cpu-and-memory-limits).
+
+## Building and running the application
+
+Eventually it's time to create the Docker images and execute the example application. To (re)-build the base image, just run
+
+```
+mvn clean install -Pdocker-base
+```
+
+This is only needed when the dependencies of the application change (or when additional JVM modules are used).
+To build the application image, run
+
+```
+mvn clean install -Pdocker
+```
+
+Of course you also can build both images at once, if needed:
+
+```
+mvn clean install -Pdocker-base,docker
+```
+
+To run the application, simply create a container from the application image:
+
+```
+docker run -p 8080:8080 -it moditect/vertx-helloworld
+```
+
+You can access the Hello World service via curl then:
+
+```
+> curl localhost:8080?name=Bob
+
+Hello, Bob!
+```
+
+Finally, let's take a look at the sizes of the Docker images to see the benefit of splitting up our application into a bigger, rather stable, dependency image and much smaller, frequently built, application image:
+
+```
+> docker history moditect/vertx-helloworld
+
+IMAGE               CREATED             CREATED BY                                      SIZE                COMMENT
+626a242cdb78        About an hour ago   /bin/sh -c #(nop) COPY file:905dc10b9a6a8d...   174B
+618eab3ad001        About an hour ago   /bin/sh -c #(nop) COPY file:01c997460d07f3...   6.65kB
+8d3281258724        About an hour ago   /bin/sh -c #(nop)  ENTRYPOINT ["/entrypoin...   0B
+8c5966f2864e        About an hour ago   /bin/sh -c #(nop)  EXPOSE 8080/tcp              0B
+93a7f6caeaa5        About an hour ago   /bin/sh -c #(nop) ADD file:466570d016add52...   664B
+d6d2af40839c        About an hour ago   /bin/sh -c #(nop) COPY dir:b1231d9ef74dab0...   57.1MB
+3fa822599e10        5 weeks ago         /bin/sh -c #(nop)  CMD ["/bin/bash"]            0B
+<missing>           5 weeks ago         /bin/sh -c #(nop)  LABEL name=CentOS Base ...   0B
+<missing>           5 weeks ago         /bin/sh -c #(nop) ADD file:7441d818786942a...   204MB
+```
+
+The application image are just the two small top-most layers in the image hierarchy, and only these two layers need to be re-built and distributed most of the times, resulting in a very quick and efficient development lifecycle. This gets possible by leveraging Java 9 modules, modular runtime images and the ability to add further modules on top of such runtime image.
+
+Note that the approach also could be slightly modified by letting the runtime image actually contain the application modules and then rather _update_ instead of _add_ them in a separate Docker container. To do so, you'd remove the `exclude-resources` configuration from the base image and then provide the modules in the application image using the `--upgrade-module-path` parameter instead of `--module-path`. That way the base image will be self-contained itself, whereas the modules provided by the application image will take precedence over the one baked into the base image. This may be beneficial in some cases, but also increases the resulting overall image size, as the application module(s) would be contained in both the base image and the application image.
+
+The complete example including the code of the Vert.x Hello World service can be found [here](https://github.com/moditect/moditect/blob/master/integrationtest/vert.x/).
