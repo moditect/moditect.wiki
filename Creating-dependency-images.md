@@ -10,7 +10,7 @@ As the dependencies of your application are going to change much less frequently
 
 ## Example: A dependency image for Vert.x
 
-As an example let's walk through the creation of a dependency image for [Vert.x](http://vertx.io/) and see how the ModiTect Maven plug-in can help you with that. The resulting image will contain Vert.x, its dependencies (Netty, Jackson) and the needed JVM modules and is used to run a simple Hello World HTTP service. You can find the complete example in the [integration tests](https://github.com/moditect/moditect/blob/master/integrationtest/vert.x/).
+As an example let's walk through the creation of a dependency image for [Vert.x](http://vertx.io/) and see how the [ModiTect Maven plug-in](https://github.com/moditect/moditect#creating-modular-runtime-images) can help you with that. The resulting image will contain Vert.x, its dependencies (Netty, Jackson) and the needed JVM modules and is used to run a simple Hello World HTTP service. You can find the complete example in the [integration tests](https://github.com/moditect/moditect/blob/master/integrationtest/vert.x/).
 
 Let's begin by defining a Maven profile for creating the base image:
 
@@ -52,9 +52,9 @@ Let's begin by defining a Maven profile for creating the base image:
 </profile>
 ```
 
-This creates a modular runtime image (via) jlink,
+This creates a modular runtime image (via jlink),
 
-* taking the modular JARs under _target/modules_ as input
+* taking the modular JARs under _target/modules_ as input; if needed, ModiTect can be used to modularize existing non-modular JARs (such as the Vert.x JARs at this point in time)
 * using `com.example` as the root module for the analyzis of the modules to be included in the image
 * compressing the contents and removing debug symbols and
 * using _target/jlink-image_ as the output folder.
@@ -83,7 +83,7 @@ This requires the JDK for the intended target platform to be downloaded and unpa
 
 `excludedResources` is used to enable jlink's `ExcludePlugin` which let's you skip specific contents from the resulting modular runtime image. As we'd like to add the actual application in a separate Docker image we can omit it from the jlink image using the `glob:/com.example/**` pattern, i.e. all files from the `com.example` module should be skipped.
 
-The next step is to create the (base) Docker image containing this jlink image, e.g. using the Docker Maven plug-in:
+The next step is to create the (base) Docker image containing this jlink image, e.g. using the fabric8 [Docker Maven plug-in](https://github.com/fabric8io/docker-maven-plugin):
 
 ```xml
 <plugin>
@@ -220,27 +220,27 @@ $DIR/java -XX:+UnlockExperimentalVMOptions \
     -m com.example $@
 ```
 
-This runs the _java_ binary from the modular runtime image, specifies the module path so the application module (which isn't part of the modular runtime image) can be found and defines the module to run (`com.example`). The `UseCGroupMemoryLimitForHeap` is provided to make sure any memory limit given for the Docker container (and not the entire memory of the Docker host) [is used to determine the maximum heap size](https://blogs.oracle.com/java-platform-group/java-se-support-for-docker-cpu-and-memory-limits).
+This runs the _java_ binary from the modular runtime image, specifies the module path so that the application module (which isn't part of the modular runtime image) can be found and defines the module to run (`com.example`). The `UseCGroupMemoryLimitForHeap` is provided to make sure any memory limit given for the Docker container (and not the entire memory of the Docker host) [is used to determine the maximum heap size](https://blogs.oracle.com/java-platform-group/java-se-support-for-docker-cpu-and-memory-limits).
 
 ## Building and running the application
 
 Eventually it's time to create the Docker images and execute the example application. To (re)-build the base image, just run
 
 ```
-mvn clean install -Pdocker-base
+mvn clean package -Pdocker-base
 ```
 
 This is only needed when the dependencies of the application change (or when additional JVM modules are used).
 To build the application image, run
 
 ```
-mvn clean install -Pdocker
+mvn clean package -Pdocker
 ```
 
 Of course you also can build both images at once, if needed:
 
 ```
-mvn clean install -Pdocker-base,docker
+mvn clean package -Pdocker-base,docker
 ```
 
 To run the application, simply create a container from the application image:
