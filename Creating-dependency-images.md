@@ -79,6 +79,6 @@ Two configuration parameters are of specific interest:
 ...
 ```
 
- This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
+&nbsp;&nbsp;&nbsp;This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
 
 * `excludedResources` is used to enable jlink's `ExcludePlugin` which let's you skip specific contents from the resulting modular runtime image. As we'd like to add the actual application in a separate Docker image we can omit it from the jlink image using the `glob:/com.example/**` pattern, i.e. all files from the `com.example` module should be skipped.
