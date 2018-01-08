@@ -63,7 +63,7 @@ Two configuration parameters are of specific interest:
 
 * `baseJdk` is used to identify a JDK from which the jmod files (JVM modules) should be taken. This is required if the modular runtime image should target another platform than the one the build is running on. E.g. we may run this build on OS X, but the resulting Docker image  might be Linux-based (we'll use CentOS 7 in the following). The given identifier is used to select exactly one entry from Maven's _toolchains.xml_ file which must look like so:
 
-```xml
+ ```xml
 ...
 <toolchain>
     <type>jdk</type>
@@ -79,6 +79,6 @@ Two configuration parameters are of specific interest:
 ...
 ```
 
-This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
+ This requires the JDK for the intended target platform to be downloaded and unpacked to the given `jdkHome`.
 
 * `excludedResources` is used to enable jlink's `ExcludePlugin` which let's you skip specific contents from the resulting modular runtime image. As we'd like to add the actual application in a separate Docker image we can omit it from the jlink image using the `glob:/com.example/**` pattern, i.e. all files from the `com.example` module should be skipped.
